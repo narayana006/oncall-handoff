@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import __version__
 from .analyze import analyze
+from .pagerduty import fetch_pages, http_transport as pd_transport
 from .render import to_dict, to_markdown, to_slack
 from .slack import SlackError, http_transport, post_message
 from .sources import InputError, Shift, load_directory, load_messages, load_pages, load_tickets, parse_duration, parse_time
@@ -27,6 +28,8 @@ def build_parser() -> argparse.ArgumentParser:
     src.add_argument("--pages", metavar="FILE", help="pager incidents export")
     src.add_argument("--slack", metavar="FILE", help="chat messages export")
     src.add_argument("--tickets", metavar="FILE", help="tickets export")
+    src.add_argument("--pagerduty", action="store_true",
+                     help="fetch pages from the PagerDuty API for the window (read-only; needs PAGERDUTY_TOKEN)")
     win = p.add_argument_group("time window")
     win.add_argument("--since", default="24h", help="how far back the shift goes, e.g. 12h, 24h, 7d (default 24h)")
     win.add_argument("--now", metavar="TIME", help="end of the shift as ISO 8601 (default: the current time)")
@@ -42,13 +45,15 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def run(argv: list[str] | None = None, *, transport=http_transport, env=os.environ,
+def run(argv: list[str] | None = None, *, transport=http_transport, pd_transport=pd_transport, env=os.environ,
         stdout=None, stderr=None) -> int:
     stdout, stderr = stdout or sys.stdout, stderr or sys.stderr
     parser = build_parser()
     args = parser.parse_args(argv)
-    if not (args.input or args.pages or args.slack or args.tickets):
-        parser.error("no input: pass --input DIR or at least one of --pages, --slack, --tickets")
+    if not (args.input or args.pages or args.slack or args.tickets or args.pagerduty):
+        parser.error("no input: pass --input DIR, --pagerduty, or at least one of --pages, --slack, --tickets")
+    if args.pagerduty and args.pages:
+        parser.error("use either --pagerduty or --pages, not both")
     if args.send and not args.post:
         parser.error("--send needs --post CHANNEL")
     try:
@@ -57,6 +62,8 @@ def run(argv: list[str] | None = None, *, transport=http_transport, env=os.envir
         shift = load_directory(args.input) if args.input else Shift()
         if args.pages:
             shift.pages = load_pages(args.pages)
+        if args.pagerduty:
+            shift.pages = fetch_pages(start, end, env.get("PAGERDUTY_TOKEN", ""), pd_transport)
         if args.slack:
             shift.messages = load_messages(args.slack)
         if args.tickets:

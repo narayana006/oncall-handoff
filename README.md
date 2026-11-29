@@ -2,7 +2,7 @@
 
 Summarize an on-call shift from exported pages, chat messages and tickets into a handoff note the next engineer can read in a minute.
 
-**Status: first working version (0.1.0).** It reads JSON exports from files, builds the note with deterministic rules (what is still open, what was flaky, what to watch), and writes Markdown or JSON. Posting to Slack works but is a preview unless you add `--send`. It does **not** yet pull from PagerDuty, Slack or a ticket system itself, and there is no built-in scheduler; see [Limitations](#limitations).
+**Status: first working version (0.1.0).** It reads JSON exports from files, builds the note with deterministic rules (what is still open, what was flaky, what to watch), and writes Markdown or JSON. Posting to Slack works but is a preview unless you add `--send`. Pages can be fetched live from PagerDuty (read-only). It does **not** yet pull chat or tickets from an API, and there is no built-in scheduler; see [Limitations](#limitations).
 
 ## Install
 
@@ -92,9 +92,21 @@ Pass a directory with `--input DIR` (it looks for `pages.json`, `slack.json` and
 
 Timestamps may be ISO 8601 or epoch seconds (as Slack exports them). The page fields follow the shape of a PagerDuty incidents export and the ticket fields a Jira issue search, so those can usually be passed through unchanged.
 
+## Fetching pages from PagerDuty
+
+Instead of exporting pages, let the tool read them. Set `PAGERDUTY_TOKEN` to a read-only REST API key and add `--pagerduty`:
+
+```bash
+export PAGERDUTY_TOKEN=...   # read-only API key
+oncall-handoff --pagerduty --slack slack.json --tickets tickets.json --since 12h
+```
+
+It only issues `GET /incidents`: once for incidents created in the window, and once for incidents that are still triggered or acknowledged, so alerts that fired before the shift show up as "carried over". `--pagerduty` replaces `--pages`/`pages.json`; the two cannot be combined. This has been tested with a fake transport only, not against a live PagerDuty account.
+
 ## Options
 
 ```text
+--pagerduty            fetch pages from the PagerDuty API (needs PAGERDUTY_TOKEN)
 --since 12h|24h|7d     length of the shift window (default 24h)
 --now TIME             end of the window, ISO 8601 (default: current time)
 --format markdown|json output format (default markdown)
@@ -105,7 +117,7 @@ Timestamps may be ISO 8601 or epoch seconds (as Slack exports them). The page fi
 --send                 with --post, really post (reads SLACK_BOT_TOKEN)
 ```
 
-Exit codes: `0` success, `1` Slack post failed, `2` bad input or usage.
+Exit codes: `0` success, `1` Slack post failed, `2` bad input, PagerDuty error or usage.
 
 ## Posting to Slack
 
@@ -140,13 +152,15 @@ There is no built-in scheduler. Until there is, a cron entry does the job once y
 - [x] Read pages, chat threads and tickets for a time window (from JSON export files)
 - [x] Summarize open issues, flaky systems and things to watch
 - [x] Write Markdown or JSON; post to Slack behind an explicit `--send`
-- [ ] Pull directly from the PagerDuty, Slack and ticket-system APIs
+- [x] Pull pages directly from the PagerDuty API (`--pagerduty`)
+- [ ] Pull chat messages and tickets directly from the Slack and ticket-system APIs
 - [ ] Scheduled run at shift change
 - [ ] Per-team configuration (watch phrases, closed statuses, time zone)
 
 ## Limitations
 
-- Input is files only. You have to export the pages, messages and tickets yourself; the live API adapters are not written.
+- Pages can come live from PagerDuty, but chat messages and tickets are files only: you export them yourself.
+- The PagerDuty fetch has only been tested against a fake transport, and stops after 50 requests (5,000 incidents).
 - The summary is rule-based. "Watch" items come from a fixed phrase list, so a note worded unusually is missed and an unrelated message containing "watch" is included. The phrase list is not configurable yet.
 - Alerts are grouped by service and title text. Two different titles for the same underlying problem are not linked, and pages are not correlated with tickets or threads.
 - All times are UTC; there is no time zone option.

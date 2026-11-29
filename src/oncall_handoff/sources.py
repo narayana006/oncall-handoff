@@ -134,8 +134,14 @@ def _first(record: dict, *keys: str) -> Any:
 
 
 def load_pages(path: str | Path) -> list[Page]:
+    return pages_from_records(_records(Path(path), "incidents", "pages"), str(path))
+
+
+def pages_from_records(records: list[dict], label: str = "pages") -> list[Page]:
+    """Build pages from already-parsed incident objects (a file export or the PagerDuty API)."""
+    path = label
     pages = []
-    for i, r in enumerate(_records(Path(path), "incidents", "pages")):
+    for i, r in enumerate(records):
         created = parse_time(_first(r, "created_at", "created", "triggered_at"))
         if created is None:
             raise InputError(f"{path}: page #{i + 1} has no created_at")
