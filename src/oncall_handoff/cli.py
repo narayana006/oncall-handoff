@@ -13,7 +13,7 @@ from . import __version__
 from .analyze import analyze
 from .pagerduty import fetch_pages, http_transport as pd_transport
 from .render import to_dict, to_markdown, to_slack
-from .slack import SlackError, http_transport, post_message
+from .slack import SlackError, fetch_messages, http_get_transport, http_transport, post_message
 from .sources import InputError, Shift, load_directory, load_messages, load_pages, load_tickets, parse_duration, parse_time
 
 
@@ -30,6 +30,8 @@ def build_parser() -> argparse.ArgumentParser:
     src.add_argument("--tickets", metavar="FILE", help="tickets export")
     src.add_argument("--pagerduty", action="store_true",
                      help="fetch pages from the PagerDuty API for the window (read-only; needs PAGERDUTY_TOKEN)")
+    src.add_argument("--slack-channel", metavar="ID", action="append", default=[],
+                     help="fetch messages from this Slack channel id (repeatable; read-only; needs SLACK_BOT_TOKEN)")
     win = p.add_argument_group("time window")
     win.add_argument("--since", default="24h", help="how far back the shift goes, e.g. 12h, 24h, 7d (default 24h)")
     win.add_argument("--now", metavar="TIME", help="end of the shift as ISO 8601 (default: the current time)")
@@ -45,15 +47,17 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def run(argv: list[str] | None = None, *, transport=http_transport, pd_transport=pd_transport, env=os.environ,
+def run(argv: list[str] | None = None, *, transport=http_transport, pd_transport=pd_transport, slack_get=http_get_transport, env=os.environ,
         stdout=None, stderr=None) -> int:
     stdout, stderr = stdout or sys.stdout, stderr or sys.stderr
     parser = build_parser()
     args = parser.parse_args(argv)
-    if not (args.input or args.pages or args.slack or args.tickets or args.pagerduty):
+    if not (args.input or args.pages or args.slack or args.tickets or args.pagerduty or args.slack_channel):
         parser.error("no input: pass --input DIR, --pagerduty, or at least one of --pages, --slack, --tickets")
     if args.pagerduty and args.pages:
         parser.error("use either --pagerduty or --pages, not both")
+    if args.slack and args.slack_channel:
+        parser.error("use either --slack-channel or --slack, not both")
     if args.send and not args.post:
         parser.error("--send needs --post CHANNEL")
     try:
@@ -66,6 +70,11 @@ def run(argv: list[str] | None = None, *, transport=http_transport, pd_transport
             shift.pages = fetch_pages(start, end, env.get("PAGERDUTY_TOKEN", ""), pd_transport)
         if args.slack:
             shift.messages = load_messages(args.slack)
+        if args.slack_channel:
+            try:
+                shift.messages = fetch_messages(args.slack_channel, start, end, env.get("SLACK_BOT_TOKEN", ""), slack_get)
+            except SlackError as exc:
+                raise InputError(str(exc)) from None
         if args.tickets:
             shift.tickets = load_tickets(args.tickets)
     except InputError as exc:
