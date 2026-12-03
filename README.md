@@ -2,7 +2,7 @@
 
 Summarize an on-call shift from exported pages, chat messages and tickets into a handoff note the next engineer can read in a minute.
 
-**Status: first working version (0.1.0).** It reads JSON exports from files, builds the note with deterministic rules (what is still open, what was flaky, what to watch), and writes Markdown or JSON. Posting to Slack works but is a preview unless you add `--send`. Pages can be fetched live from PagerDuty and chat messages from Slack (both read-only). It does **not** yet pull tickets from an API, and there is no built-in scheduler; see [Limitations](#limitations).
+**Status: first working version (0.1.0).** It reads JSON exports from files, builds the note with deterministic rules (what is still open, what was flaky, what to watch), and writes Markdown or JSON. Posting to Slack works but is a preview unless you add `--send`. Pages can be fetched live from PagerDuty, chat messages from Slack and tickets from Jira (all read-only). Tickets can be fetched live from Jira Cloud (read-only). There is no built-in scheduler; see [Limitations](#limitations).
 
 ## Install
 
@@ -103,6 +103,17 @@ oncall-handoff --pagerduty --slack slack.json --tickets tickets.json --since 12h
 
 It only issues `GET /incidents`: once for incidents created in the window, and once for incidents that are still triggered or acknowledged, so alerts that fired before the shift show up as "carried over". `--pagerduty` replaces `--pages`/`pages.json`; the two cannot be combined. This has been tested with a fake transport only, not against a live PagerDuty account.
 
+## Fetching tickets from Jira
+
+Set `JIRA_URL` (for example `https://yourteam.atlassian.net`), `JIRA_EMAIL` and `JIRA_TOKEN` (an Atlassian API token) and add `--jira`; add `--jira-project KEY` to limit it to one project:
+
+```bash
+export JIRA_URL=https://yourteam.atlassian.net JIRA_EMAIL=you@example.com JIRA_TOKEN=...
+oncall-handoff --pagerduty --jira --jira-project OPS --since 12h
+```
+
+It only issues `GET /rest/api/3/search/jql` (Jira Cloud) for issues updated since the start of the window, following pagination (up to 20 requests of 100). `--jira` replaces `--tickets`/`tickets.json`; the two cannot be combined. Tested with a fake transport only, not against a live Jira site; Jira Server / Data Center is not supported.
+
 ## Fetching chat from Slack
 
 Instead of a chat export, read channels directly. Set `SLACK_BOT_TOKEN` to a bot token with `channels:history` (and `groups:history` for private channels) and pass channel **ids** (not names), repeating the flag for several channels:
@@ -117,6 +128,8 @@ It only calls `conversations.history`. Top-level messages in the window are read
 ## Options
 
 ```text
+--jira                 fetch tickets from Jira Cloud (needs JIRA_URL, JIRA_EMAIL, JIRA_TOKEN)
+--jira-project KEY     with --jira, only this project
 --slack-channel ID     fetch messages from a Slack channel id (repeatable; needs SLACK_BOT_TOKEN)
 --pagerduty            fetch pages from the PagerDuty API (needs PAGERDUTY_TOKEN)
 --since 12h|24h|7d     length of the shift window (default 24h)
@@ -166,13 +179,13 @@ There is no built-in scheduler. Until there is, a cron entry does the job once y
 - [x] Write Markdown or JSON; post to Slack behind an explicit `--send`
 - [x] Pull pages directly from the PagerDuty API (`--pagerduty`)
 - [x] Pull chat messages directly from the Slack API (`--slack-channel`)
-- [ ] Pull tickets directly from a ticket-system API
+- [x] Pull tickets directly from Jira Cloud (`--jira`)
 - [ ] Scheduled run at shift change
 - [ ] Per-team configuration (watch phrases, closed statuses, time zone)
 
 ## Limitations
 
-- Pages (PagerDuty) and chat (Slack) can come live, but tickets are files only: you export them yourself. Slack fetching skips thread replies.
+- Pages (PagerDuty) and chat (Slack) can come live, and tickets from Jira Cloud only; other ticket systems need a JSON export. Slack fetching skips thread replies.
 - The PagerDuty fetch has only been tested against a fake transport, and stops after 50 requests (5,000 incidents).
 - The summary is rule-based. "Watch" items come from a fixed phrase list, so a note worded unusually is missed and an unrelated message containing "watch" is included. The phrase list is not configurable yet.
 - Alerts are grouped by service and title text. Two different titles for the same underlying problem are not linked, and pages are not correlated with tickets or threads.

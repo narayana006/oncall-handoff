@@ -178,8 +178,12 @@ def load_messages(path: str | Path) -> list[Message]:
 
 
 def load_tickets(path: str | Path) -> list[Ticket]:
+    return tickets_from_records(_records(Path(path), "issues", "tickets"))
+
+
+def tickets_from_records(records: list[dict]) -> list[Ticket]:
     tickets = []
-    for i, r in enumerate(_records(Path(path), "issues", "tickets")):
+    for i, r in enumerate(records):
         r = {**r.get("fields", {}), **r} if isinstance(r.get("fields"), dict) else r
         tickets.append(Ticket(
             key=str(_first(r, "key", "id") or f"ticket-{i + 1}"),

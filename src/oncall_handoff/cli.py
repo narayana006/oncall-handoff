@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import __version__
 from .analyze import analyze
+from .jira import fetch_tickets, http_transport as jira_transport
 from .pagerduty import fetch_pages, http_transport as pd_transport
 from .render import to_dict, to_markdown, to_slack
 from .slack import SlackError, fetch_messages, http_get_transport, http_transport, post_message
@@ -30,6 +31,9 @@ def build_parser() -> argparse.ArgumentParser:
     src.add_argument("--tickets", metavar="FILE", help="tickets export")
     src.add_argument("--pagerduty", action="store_true",
                      help="fetch pages from the PagerDuty API for the window (read-only; needs PAGERDUTY_TOKEN)")
+    src.add_argument("--jira", action="store_true",
+                     help="fetch tickets updated in the window from Jira Cloud (read-only; needs JIRA_URL, JIRA_EMAIL, JIRA_TOKEN)")
+    src.add_argument("--jira-project", metavar="KEY", help="with --jira, only this project")
     src.add_argument("--slack-channel", metavar="ID", action="append", default=[],
                      help="fetch messages from this Slack channel id (repeatable; read-only; needs SLACK_BOT_TOKEN)")
     win = p.add_argument_group("time window")
@@ -47,17 +51,21 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def run(argv: list[str] | None = None, *, transport=http_transport, pd_transport=pd_transport, slack_get=http_get_transport, env=os.environ,
+def run(argv: list[str] | None = None, *, transport=http_transport, pd_transport=pd_transport, jira_get=jira_transport, slack_get=http_get_transport, env=os.environ,
         stdout=None, stderr=None) -> int:
     stdout, stderr = stdout or sys.stdout, stderr or sys.stderr
     parser = build_parser()
     args = parser.parse_args(argv)
-    if not (args.input or args.pages or args.slack or args.tickets or args.pagerduty or args.slack_channel):
+    if not (args.input or args.pages or args.slack or args.tickets or args.pagerduty or args.slack_channel or args.jira):
         parser.error("no input: pass --input DIR, --pagerduty, or at least one of --pages, --slack, --tickets")
     if args.pagerduty and args.pages:
         parser.error("use either --pagerduty or --pages, not both")
     if args.slack and args.slack_channel:
         parser.error("use either --slack-channel or --slack, not both")
+    if args.jira and args.tickets:
+        parser.error("use either --jira or --tickets, not both")
+    if args.jira_project and not args.jira:
+        parser.error("--jira-project needs --jira")
     if args.send and not args.post:
         parser.error("--send needs --post CHANNEL")
     try:
@@ -77,6 +85,9 @@ def run(argv: list[str] | None = None, *, transport=http_transport, pd_transport
                 raise InputError(str(exc)) from None
         if args.tickets:
             shift.tickets = load_tickets(args.tickets)
+        if args.jira:
+            shift.tickets = fetch_tickets(start, env.get("JIRA_URL", ""), env.get("JIRA_EMAIL", ""),
+                                          env.get("JIRA_TOKEN", ""), args.jira_project, jira_get)
     except InputError as exc:
         print(f"oncall-handoff: {exc}", file=stderr)
         return 2
