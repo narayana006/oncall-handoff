@@ -185,7 +185,7 @@ There is no built-in scheduler. Until there is, a cron entry does the job once y
 
 ## Limitations
 
-- Pages (PagerDuty) and chat (Slack) can come live, and tickets from Jira Cloud only; other ticket systems need a JSON export. Slack fetching skips thread replies.
+- Pages (PagerDuty), chat (Slack) and tickets (Jira Cloud) can come live; other ticket systems need a JSON export. Slack fetching skips thread replies.
 - The PagerDuty fetch has only been tested against a fake transport, and stops after 50 requests (5,000 incidents).
 - The summary is rule-based. "Watch" items come from a fixed phrase list, so a note worded unusually is missed and an unrelated message containing "watch" is included. The phrase list is not configurable yet.
 - Alerts are grouped by service and title text. Two different titles for the same underlying problem are not linked, and pages are not correlated with tickets or threads.
