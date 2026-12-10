@@ -2,7 +2,7 @@
 
 Summarize an on-call shift from exported pages, chat messages and tickets into a handoff note the next engineer can read in a minute.
 
-**Status: first working version (0.1.0).** It reads JSON exports from files, builds the note with deterministic rules (what is still open, what was flaky, what to watch), and writes Markdown or JSON. Posting to Slack works but is a preview unless you add `--send`. Pages can be fetched live from PagerDuty, chat messages from Slack and tickets from Jira (all read-only). Tickets can be fetched live from Jira Cloud (read-only). There is no built-in scheduler; see [Limitations](#limitations).
+**Status: first working version (0.1.0).** It reads JSON exports from files, builds the note with deterministic rules (what is still open, what was flaky, what to watch), and writes Markdown or JSON. Posting to Slack works but is a preview unless you add `--send`. Pages can be fetched live from PagerDuty, chat messages from Slack and tickets from Jira (all read-only). Tickets can be fetched live from Jira Cloud (read-only). It can also stay running and write a note at each shift change (`--schedule`).
 
 ## Install
 
@@ -134,6 +134,8 @@ It only calls `conversations.history`. Top-level messages in the window are read
 --pagerduty            fetch pages from the PagerDuty API (needs PAGERDUTY_TOKEN)
 --since 12h|24h|7d     length of the shift window (default 24h)
 --now TIME             end of the window, ISO 8601 (default: current time)
+--schedule HH:MM[,..]  keep running; write a note at each shift change (UTC)
+--max-runs N           with --schedule, stop after N notes
 --format markdown|json output format (default markdown)
 -o, --output FILE      write to a file instead of stdout
 --title TEXT           note heading (default "On-call handoff")
@@ -166,7 +168,19 @@ To send it, add `--send` and set `SLACK_BOT_TOKEN` to a bot token with the `chat
 
 ## Running at shift change
 
-There is no built-in scheduler. Until there is, a cron entry does the job once your exports land in a directory:
+`--schedule` keeps the process running and produces a note at each shift change. Give it one or more UTC times; at each one the tool builds the note for the window ending at that moment (`--since` long) and then waits for the next.
+
+```bash
+oncall-handoff --pagerduty --jira --slack-channel C0INCIDENTS \
+  --since 12h --schedule 09:00,21:00 -o 'handoff-%Y%m%d-%H%M.md'
+```
+
+- The `-o` path accepts `strftime` codes, filled in from the shift-change time, so each run writes its own file. Without `-o` the note goes to stdout; with `--post CHANNEL --send` it is posted each time.
+- A run that fails (an API error, for example) is logged to stderr and the schedule carries on; the exit code is the worst one seen. `--max-runs N` stops after N notes, which is handy for testing.
+- Times are UTC and there is no time zone option. The process has to stay alive (run it under systemd, a container or a terminal multiplexer); it does not install itself as a service.
+- `--schedule` cannot be combined with `--now`.
+
+If you would rather let the operating system schedule it, a one-shot cron entry also works:
 
 ```cron
 0 9 * * * oncall-handoff --input /var/lib/oncall/export --since 24h -o /var/lib/oncall/handoff.md
@@ -180,7 +194,7 @@ There is no built-in scheduler. Until there is, a cron entry does the job once y
 - [x] Pull pages directly from the PagerDuty API (`--pagerduty`)
 - [x] Pull chat messages directly from the Slack API (`--slack-channel`)
 - [x] Pull tickets directly from Jira Cloud (`--jira`)
-- [ ] Scheduled run at shift change
+- [x] Scheduled run at shift change (`--schedule`)
 - [ ] Per-team configuration (watch phrases, closed statuses, time zone)
 
 ## Limitations

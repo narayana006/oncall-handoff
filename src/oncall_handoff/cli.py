@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from .analyze import analyze
 from .jira import fetch_tickets, http_transport as jira_transport
 from .pagerduty import fetch_pages, http_transport as pd_transport
 from .render import to_dict, to_markdown, to_slack
+from .schedule import parse_schedule, run_schedule
 from .slack import SlackError, fetch_messages, http_get_transport, http_transport, post_message
 from .sources import InputError, Shift, load_directory, load_messages, load_pages, load_tickets, parse_duration, parse_time
 
@@ -39,6 +41,10 @@ def build_parser() -> argparse.ArgumentParser:
     win = p.add_argument_group("time window")
     win.add_argument("--since", default="24h", help="how far back the shift goes, e.g. 12h, 24h, 7d (default 24h)")
     win.add_argument("--now", metavar="TIME", help="end of the shift as ISO 8601 (default: the current time)")
+    sch = p.add_argument_group("scheduling")
+    sch.add_argument("--schedule", metavar="HH:MM[,HH:MM]",
+                     help="stay running and produce a note at each shift change (UTC times, e.g. 09:00,21:00)")
+    sch.add_argument("--max-runs", type=int, metavar="N", help="with --schedule, stop after N notes (default: run forever)")
     out = p.add_argument_group("output")
     out.add_argument("--format", choices=["markdown", "json"], default="markdown")
     out.add_argument("--output", "-o", metavar="FILE", help="write the note to a file instead of stdout")
@@ -51,9 +57,40 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _strip_options(argv: list[str], names: set[str]) -> list[str]:
+    """Drop ``--name value`` and ``--name=value`` pairs for the given option names."""
+    kept, skip = [], False
+    for tok in argv:
+        if skip:
+            skip = False
+        elif tok in names:
+            skip = True
+        elif tok.split("=", 1)[0] in names and "=" in tok:
+            continue
+        else:
+            kept.append(tok)
+    return kept
+
+
+def _expand_output(argv: list[str], boundary: datetime) -> list[str]:
+    """Apply strftime codes (e.g. handoff-%Y%m%d-%H%M.md) to the -o/--output path."""
+    out, expect = [], False
+    for tok in argv:
+        if expect:
+            tok, expect = boundary.strftime(tok), False
+        elif tok in ("-o", "--output"):
+            expect = True
+        elif tok.startswith("--output="):
+            tok = "--output=" + boundary.strftime(tok.split("=", 1)[1])
+        out.append(tok)
+    return out
+
+
 def run(argv: list[str] | None = None, *, transport=http_transport, pd_transport=pd_transport, jira_get=jira_transport, slack_get=http_get_transport, env=os.environ,
-        stdout=None, stderr=None) -> int:
+        stdout=None, stderr=None, clock=None, sleep=None) -> int:
     stdout, stderr = stdout or sys.stdout, stderr or sys.stderr
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    sleep = sleep or time.sleep
     parser = build_parser()
     args = parser.parse_args(argv)
     if not (args.input or args.pages or args.slack or args.tickets or args.pagerduty or args.slack_channel or args.jira):
@@ -68,6 +105,27 @@ def run(argv: list[str] | None = None, *, transport=http_transport, pd_transport
         parser.error("--jira-project needs --jira")
     if args.send and not args.post:
         parser.error("--send needs --post CHANNEL")
+    if args.max_runs is not None and not args.schedule:
+        parser.error("--max-runs needs --schedule")
+    if args.schedule:
+        if args.now:
+            parser.error("--schedule picks the end of each window itself; do not combine it with --now")
+        if args.max_runs is not None and args.max_runs < 1:
+            parser.error("--max-runs must be at least 1")
+        try:
+            times = parse_schedule(args.schedule)
+        except InputError as exc:
+            parser.error(str(exc))
+        base = _strip_options(list(argv if argv is not None else sys.argv[1:]), {"--schedule", "--max-runs"})
+        kwargs = dict(transport=transport, pd_transport=pd_transport, jira_get=jira_get, slack_get=slack_get,
+                      env=env, stdout=stdout, stderr=stderr)
+
+        def job(boundary: datetime) -> int:
+            child = _expand_output(base, boundary) + ["--now", boundary.strftime("%Y-%m-%dT%H:%M:%SZ")]
+            return run(child, **kwargs)
+
+        return run_schedule(times, job, max_runs=args.max_runs, clock=clock, sleep=sleep,
+                            log=lambda m: print(f"oncall-handoff: {m}", file=stderr))
     try:
         end = parse_time(args.now) if args.now else datetime.now(timezone.utc)
         start = end - parse_duration(args.since)
