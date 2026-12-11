@@ -2,7 +2,7 @@
 
 Summarize an on-call shift from exported pages, chat messages and tickets into a handoff note the next engineer can read in a minute.
 
-**Status: first working version (0.1.0).** It reads JSON exports from files, builds the note with deterministic rules (what is still open, what was flaky, what to watch), and writes Markdown or JSON. Posting to Slack works but is a preview unless you add `--send`. Pages can be fetched live from PagerDuty, chat messages from Slack and tickets from Jira (all read-only). Tickets can be fetched live from Jira Cloud (read-only). It can also stay running and write a note at each shift change (`--schedule`).
+**Status: first working version (0.1.0).** It reads JSON exports from files, builds the note with deterministic rules (what is still open, what was flaky, what to watch), and writes Markdown or JSON. Posting to Slack works but is a preview unless you add `--send`. Pages can be fetched live from PagerDuty, chat messages from Slack and tickets from Jira (all read-only). Tickets can be fetched live from Jira Cloud (read-only). It can also stay running and write a note at each shift change (`--schedule`), and a team settings file (`--config`) adds watch phrases and closed ticket statuses and sets the time zone the note is written in.
 
 ## Install
 
@@ -78,7 +78,7 @@ Shift window: 2026-03-02 09:00 to 2026-03-03 09:00 UTC
 | Busiest threads | Up to three chat threads with at least two replies, by reply count. |
 | Numbers | Pages per service and the median time to resolve. |
 
-All times are shown in UTC.
+Times are shown in UTC unless a [team settings file](#team-settings) names another time zone.
 
 ## Input files
 
@@ -128,6 +128,7 @@ It only calls `conversations.history`. Top-level messages in the window are read
 ## Options
 
 ```text
+--config FILE          team settings as JSON: watch phrases, closed statuses, time zone
 --jira                 fetch tickets from Jira Cloud (needs JIRA_URL, JIRA_EMAIL, JIRA_TOKEN)
 --jira-project KEY     with --jira, only this project
 --slack-channel ID     fetch messages from a Slack channel id (repeatable; needs SLACK_BOT_TOKEN)
@@ -145,6 +146,44 @@ It only calls `conversations.history`. Top-level messages in the window are read
 ```
 
 Exit codes: `0` success, `1` Slack post failed, `2` bad input, PagerDuty error or usage.
+
+## Team settings
+
+Put what differs between teams in a JSON file and pass it with `--config`. Every key is optional. The repository includes [examples/team.json](examples/team.json):
+
+```json
+{
+  "time_zone": "America/New_York",
+  "watch_phrases": ["do not fail over", "rebuilding"],
+  "closed_statuses": ["Shipped", "Won't Do"]
+}
+```
+
+```console
+$ oncall-handoff --input examples/shift --now 2026-03-03T09:00:00Z --config examples/team.json
+# On-call handoff
+
+Shift window: 2026-03-02 04:00 to 2026-03-03 04:00 America/New_York
+
+**7 pages** (5 high urgency), **2 still open**, **1 flaky alert**, **2 open tickets**.
+
+## Still open
+
+- **orders-db**: [Replication lag above 30s on orders-db replica 2](https://pager.example.com/incidents/P1001) (high urgency, acknowledged, open 34.3 h, since Sun 17:40, carried over from before this shift)
+...
+```
+
+| Key | Meaning |
+| --- | --- |
+| `time_zone` | IANA name (`Europe/Berlin`, `Asia/Kolkata`, ...). Every time in the Markdown and Slack note is shown in this zone, daylight saving included. Default `UTC`. |
+| `watch_phrases` | Extra phrases that put a chat message in the "Watch" section. Plain text, not regular expressions; matched anywhere in the message, ignoring case. |
+| `use_default_watch_phrases` | `false` drops the built-in phrase list so only `watch_phrases` apply. Default `true`. |
+| `closed_statuses` | Extra ticket statuses that count as closed (ignoring case), for workflows with statuses like "Shipped". |
+| `use_default_closed_statuses` | `false` drops the built-in list (done, closed, resolved, cancelled, won't fix, duplicate). Default `true`. |
+
+An unknown key, a wrong type or an unknown time zone is an error (exit code 2), so a typo does not silently fall back to the defaults.
+
+What the time zone does not change: `--now` and `--schedule` are still read as UTC, the window is still "the last `--since`" rather than a local calendar day, and `--format json` keeps UTC timestamps. Time zone names come from the system's zone database; on Windows install the `tzdata` package from PyPI.
 
 ## Posting to Slack
 
@@ -177,7 +216,7 @@ oncall-handoff --pagerduty --jira --slack-channel C0INCIDENTS \
 
 - The `-o` path accepts `strftime` codes, filled in from the shift-change time, so each run writes its own file. Without `-o` the note goes to stdout; with `--post CHANNEL --send` it is posted each time.
 - A run that fails (an API error, for example) is logged to stderr and the schedule carries on; the exit code is the worst one seen. `--max-runs N` stops after N notes, which is handy for testing.
-- Times are UTC and there is no time zone option. The process has to stay alive (run it under systemd, a container or a terminal multiplexer); it does not install itself as a service.
+- Schedule times are UTC, even when `--config` sets a `time_zone` (that only changes the times shown in the note). The process has to stay alive (run it under systemd, a container or a terminal multiplexer); it does not install itself as a service.
 - `--schedule` cannot be combined with `--now`.
 
 If you would rather let the operating system schedule it, a one-shot cron entry also works:
@@ -195,15 +234,15 @@ If you would rather let the operating system schedule it, a one-shot cron entry 
 - [x] Pull chat messages directly from the Slack API (`--slack-channel`)
 - [x] Pull tickets directly from Jira Cloud (`--jira`)
 - [x] Scheduled run at shift change (`--schedule`)
-- [ ] Per-team configuration (watch phrases, closed statuses, time zone)
+- [x] Per-team configuration (watch phrases, closed statuses, time zone) with `--config`
 
 ## Limitations
 
 - Pages (PagerDuty), chat (Slack) and tickets (Jira Cloud) can come live; other ticket systems need a JSON export. Slack fetching skips thread replies.
 - The PagerDuty fetch has only been tested against a fake transport, and stops after 50 requests (5,000 incidents).
-- The summary is rule-based. "Watch" items come from a fixed phrase list, so a note worded unusually is missed and an unrelated message containing "watch" is included. The phrase list is not configurable yet.
+- The summary is rule-based. "Watch" items come from a phrase list, so a note worded unusually is missed and an unrelated message containing "watch" is included. `--config` can add phrases or replace the list, but they are literal text, not patterns.
 - Alerts are grouped by service and title text. Two different titles for the same underlying problem are not linked, and pages are not correlated with tickets or threads.
-- All times are UTC; there is no time zone option.
+- The note can be shown in a team's time zone, but `--schedule` and `--now` are UTC only, and the flaky threshold, the 10-minute flapping cut-off and the 2-hour "recently resolved" window are not in the settings file.
 - Slack user ids are shown as they appear in the export; they are not resolved to names.
 - The real Slack call has only been tested with a fake transport.
 

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from statistics import median
 
+from .config import TeamConfig
 from .sources import Message, Page, Shift, Ticket
 
 # Phrases that mark a chat message as something the next engineer should know.
@@ -16,7 +17,6 @@ WATCH_PATTERNS = [
     r"not (yet )?fixed", r"still (seeing|happening|failing|broken|open|investigating)", r"root cause (is )?unknown",
     r"\bsilenced?\b", r"\bsnoozed?\b", r"needs? (a )?(fix|review|restart|owner)",
 ]
-_WATCH = re.compile("|".join(WATCH_PATTERNS), re.I)
 _VARIABLE = re.compile(r"\b[0-9a-f]{8,}\b|\d+(\.\d+)*", re.I)
 FLAP_MINUTES = 10
 RECENT_WINDOW = timedelta(hours=2)
@@ -110,7 +110,15 @@ def find_threads(messages: list[Message], limit: int = 3) -> list[Thread]:
     return sorted(threads, key=lambda t: (-t.replies, t.started))[:limit]
 
 
-def analyze(shift: Shift, start: datetime, end: datetime, flaky_threshold: int = 2) -> Report:
+def analyze(shift: Shift, start: datetime, end: datetime, flaky_threshold: int = 2,
+            config: TeamConfig | None = None) -> Report:
+    config = config or TeamConfig()
+    watch = config.watch_regex(WATCH_PATTERNS)
+    closed = config.closed_set()
+
+    def ticket_open(t: Ticket) -> bool:
+        return t.status.strip().lower() not in closed
+
     report = Report(start=start, end=end)
     report.pages = [p for p in shift.pages if _in_window(p.created, start, end)]
     report.carried_over = [p for p in shift.pages if p.created < start and p.open]
@@ -121,8 +129,8 @@ def analyze(shift: Shift, start: datetime, end: datetime, flaky_threshold: int =
     touched = [t for t in shift.tickets
                if _in_window(t.updated, start, end) or _in_window(t.created, start, end)
                or (t.updated is None and t.created is None)]
-    report.open_tickets = sorted((t for t in touched if t.open), key=lambda t: (not t.urgent, t.key))
-    report.closed_tickets = sorted((t for t in touched if not t.open), key=lambda t: t.key)
+    report.open_tickets = sorted((t for t in touched if ticket_open(t)), key=lambda t: (not t.urgent, t.key))
+    report.closed_tickets = sorted((t for t in touched if not ticket_open(t)), key=lambda t: t.key)
 
     report.flaky = find_flaky(report.pages, max(2, flaky_threshold))
     flaky_keys = {(f.service, alert_key(f.title)) for f in report.flaky}
@@ -133,7 +141,7 @@ def analyze(shift: Shift, start: datetime, end: datetime, flaky_threshold: int =
     ]
 
     in_window = [m for m in shift.messages if _in_window(m.ts, start, end)]
-    report.watch_messages = [m for m in in_window if m.text and _WATCH.search(m.text)]
+    report.watch_messages = [m for m in in_window if m.text and watch and watch.search(m.text)]
     report.threads = find_threads(in_window)
 
     counts: dict[str, int] = {}

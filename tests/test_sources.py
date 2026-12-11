@@ -99,3 +99,10 @@ def test_load_directory_files_are_optional(tmp_path, examples):
     assert load_directory(tmp_path).pages == []
     shift = load_directory(examples)
     assert (len(shift.pages), len(shift.messages), len(shift.tickets)) == (9, 10, 4)
+
+
+def test_parse_time_accepts_offsets_without_a_colon():
+    assert parse_time("2026-03-02T10:00:00.000+0000") == utc(2026, 3, 2, 10)
+    assert parse_time("2026-03-02T12:30:00+0530") == utc(2026, 3, 2, 7)
+    assert parse_time("2026-03-02T10:00-0100") == utc(2026, 3, 2, 11)
+    assert parse_time("2026-03-02") == utc(2026, 3, 2)

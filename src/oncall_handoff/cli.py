@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import __version__
 from .analyze import analyze
+from .config import TeamConfig, load_config
 from .jira import fetch_tickets, http_transport as jira_transport
 from .pagerduty import fetch_pages, http_transport as pd_transport
 from .render import to_dict, to_markdown, to_slack
@@ -38,6 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
     src.add_argument("--jira-project", metavar="KEY", help="with --jira, only this project")
     src.add_argument("--slack-channel", metavar="ID", action="append", default=[],
                      help="fetch messages from this Slack channel id (repeatable; read-only; needs SLACK_BOT_TOKEN)")
+    src.add_argument("--config", metavar="FILE",
+                     help="team settings as JSON: watch_phrases, closed_statuses, time_zone")
     win = p.add_argument_group("time window")
     win.add_argument("--since", default="24h", help="how far back the shift goes, e.g. 12h, 24h, 7d (default 24h)")
     win.add_argument("--now", metavar="TIME", help="end of the shift as ISO 8601 (default: the current time)")
@@ -127,6 +130,7 @@ def run(argv: list[str] | None = None, *, transport=http_transport, pd_transport
         return run_schedule(times, job, max_runs=args.max_runs, clock=clock, sleep=sleep,
                             log=lambda m: print(f"oncall-handoff: {m}", file=stderr))
     try:
+        config = load_config(args.config) if args.config else TeamConfig()
         end = parse_time(args.now) if args.now else datetime.now(timezone.utc)
         start = end - parse_duration(args.since)
         shift = load_directory(args.input) if args.input else Shift()
@@ -150,8 +154,8 @@ def run(argv: list[str] | None = None, *, transport=http_transport, pd_transport
         print(f"oncall-handoff: {exc}", file=stderr)
         return 2
 
-    report = analyze(shift, start, end, flaky_threshold=args.flaky_threshold)
-    markdown = to_markdown(report, title=args.title)
+    report = analyze(shift, start, end, flaky_threshold=args.flaky_threshold, config=config)
+    markdown = to_markdown(report, title=args.title, tz=config.tz)
     text = json.dumps(to_dict(report), indent=2) + "\n" if args.format == "json" else markdown
 
     if args.output:

@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timezone, tzinfo
 
 from .analyze import Report
 from .sources import Page, Ticket
 
 
-def _t(dt: datetime) -> str:
-    return dt.strftime("%a %H:%M")
+def _t(dt: datetime, tz: tzinfo = timezone.utc) -> str:
+    return dt.astimezone(tz).strftime("%a %H:%M")
+
+
+def _zone_label(tz: tzinfo) -> str:
+    return "UTC" if tz is timezone.utc else str(tz)
 
 
 def _mins(minutes: float | None) -> str:
@@ -31,11 +35,11 @@ def _short(text: str, limit: int = 160) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def _page_line(p: Page, end: datetime, carried_over: bool = False) -> str:
+def _page_line(p: Page, end: datetime, carried_over: bool = False, tz: tzinfo = timezone.utc) -> str:
     age = _mins((end - p.created).total_seconds() / 60)
     extra = ", carried over from before this shift" if carried_over else ""
     return (f"- **{p.service}**: {_link(p.title, p.url)} ({p.urgency} urgency, {p.status}, "
-            f"open {age}, since {_t(p.created)}{extra})")
+            f"open {age}, since {_t(p.created, tz)}{extra})")
 
 
 def _ticket_line(t: Ticket) -> str:
@@ -43,10 +47,12 @@ def _ticket_line(t: Ticket) -> str:
     return f"- {_link(t.key, t.url)}: {t.title} ({', '.join(bits)})"
 
 
-def to_markdown(report: Report, title: str = "On-call handoff") -> str:
+def to_markdown(report: Report, title: str = "On-call handoff", tz: tzinfo = timezone.utc) -> str:
+    """Render the note. Times are shown in ``tz`` (UTC unless a team time zone is configured)."""
     r = report
+    start, end = r.start.astimezone(tz), r.end.astimezone(tz)
     out = [f"# {title}", "",
-           f"Shift window: {r.start:%Y-%m-%d %H:%M} to {r.end:%Y-%m-%d %H:%M} UTC", ""]
+           f"Shift window: {start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M} {_zone_label(tz)}", ""]
     if r.quiet:
         out += ["Quiet shift: no pages, no ticket activity and nothing flagged in chat.", ""]
         return "\n".join(out)
@@ -58,7 +64,7 @@ def to_markdown(report: Report, title: str = "On-call handoff") -> str:
 
     out += ["## Still open", ""]
     if r.open_pages or r.open_tickets:
-        out += [_page_line(p, r.end, p in r.carried_over) for p in r.open_pages]
+        out += [_page_line(p, r.end, p in r.carried_over, tz) for p in r.open_pages]
         out += [_ticket_line(t) for t in r.open_tickets]
     else:
         out.append("Nothing open. All pages are resolved and no tickets were left open.")
@@ -67,7 +73,7 @@ def to_markdown(report: Report, title: str = "On-call handoff") -> str:
     if r.flaky:
         out += ["## Flaky or noisy", ""]
         for f in r.flaky:
-            notes = [f"fired {f.count} times between {_t(f.first)} and {_t(f.last)}",
+            notes = [f"fired {f.count} times between {_t(f.first, tz)} and {_t(f.last, tz)}",
                      f"median time to clear {_mins(f.median_minutes)}"]
             if f.flapping:
                 notes.append("mostly self-clearing: likely flapping, consider tuning the threshold")
@@ -79,17 +85,17 @@ def to_markdown(report: Report, title: str = "On-call handoff") -> str:
     if r.watch_messages or r.recently_resolved:
         out += ["## Watch", ""]
         for p in r.recently_resolved:
-            out.append(f"- **{p.service}**: {_link(p.title, p.url)} was resolved at {_t(p.resolved)}, "
+            out.append(f"- **{p.service}**: {_link(p.title, p.url)} was resolved at {_t(p.resolved, tz)}, "
                        "shortly before handoff. It may recur.")
         for m in r.watch_messages:
             where = f" in #{m.channel}" if m.channel else ""
-            out.append(f"- {m.user}{where}, {_t(m.ts)}: {_link(_short(m.text), m.url)}")
+            out.append(f"- {m.user}{where}, {_t(m.ts, tz)}: {_link(_short(m.text), m.url)}")
         out.append("")
 
     resolved = [p for p in r.pages if not p.open]
     if resolved:
         out += ["## Resolved this shift", ""]
-        out += [f"- {_t(p.created)} **{p.service}**: {_link(p.title, p.url)} (resolved in {_mins(p.minutes)})"
+        out += [f"- {_t(p.created, tz)} **{p.service}**: {_link(p.title, p.url)} (resolved in {_mins(p.minutes)})"
                 for p in resolved]
         out.append("")
 
@@ -100,7 +106,7 @@ def to_markdown(report: Report, title: str = "On-call handoff") -> str:
         out += ["## Busiest threads", ""]
         for th in r.threads:
             where = f"#{th.channel}, " if th.channel else ""
-            out.append(f"- {where}{_t(th.started)}, {th.replies} replies from {len(th.participants)} people: "
+            out.append(f"- {where}{_t(th.started, tz)}, {th.replies} replies from {len(th.participants)} people: "
                        f"{_link(_short(th.text, 120), th.url)}")
         out.append("")
 

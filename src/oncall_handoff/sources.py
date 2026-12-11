@@ -15,6 +15,7 @@ from typing import Any
 
 UTC = timezone.utc
 _DURATION = re.compile(r"^(\d+)\s*([mhdw])$")
+_COMPACT_OFFSET = re.compile(r"(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)([+-]\d{2})(\d{2})$")
 _UNITS = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}
 
 
@@ -40,8 +41,10 @@ def parse_time(value: Any) -> datetime | None:
         return datetime.fromtimestamp(float(text), UTC)
     except ValueError:
         pass
+    # Jira writes offsets as +0000; Python 3.10 only accepts +00:00.
+    text = _COMPACT_OFFSET.sub(r"\1\2:\3", text.replace("Z", "+00:00"))
     try:
-        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(text)
     except ValueError:
         raise InputError(f"unrecognised timestamp {value!r}") from None
     return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).astimezone(UTC)

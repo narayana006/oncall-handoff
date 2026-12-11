@@ -1,0 +1,5 @@
+{
+  "time_zone": "America/New_York",
+  "watch_phrases": ["do not fail over", "rebuilding"],
+  "closed_statuses": ["Shipped", "Won't Do"]
+}
